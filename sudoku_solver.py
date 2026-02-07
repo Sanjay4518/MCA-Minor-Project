@@ -1,6 +1,7 @@
 # ============================================
 #  sudoku_solver.py
 #  Solver + Checker + Random Puzzle Generator
+#  Backtracking + MRV + LCV
 # ============================================
 
 import random
@@ -10,8 +11,6 @@ import copy
 # UTILITY: CHECK IF PLACEMENT IS VALID
 # ---------------------------------------------------------
 def is_valid(board, row, col, num):
-    """Check if placing num in board[row][col] is valid."""
-    
     # Check row
     for c in range(9):
         if board[row][c] == num:
@@ -35,74 +34,113 @@ def is_valid(board, row, col, num):
 
 
 # ---------------------------------------------------------
-# BACKTRACKING SOLVER
+# GET POSSIBLE VALUES FOR A CELL
+# ---------------------------------------------------------
+def get_possible_values(board, row, col):
+    return [num for num in range(1, 10) if is_valid(board, row, col, num)]
+
+
+# ---------------------------------------------------------
+# MRV: SELECT CELL WITH MINIMUM REMAINING VALUES
+# ---------------------------------------------------------
+def select_mrv_cell(board):
+    min_options = 10
+    selected_cell = None
+
+    for r in range(9):
+        for c in range(9):
+            if board[r][c] == 0:
+                options = get_possible_values(board, r, c)
+                if len(options) < min_options:
+                    min_options = len(options)
+                    selected_cell = (r, c)
+
+                if min_options == 1:
+                    return selected_cell
+
+    return selected_cell
+
+
+# ---------------------------------------------------------
+# LCV: ORDER VALUES LEAST CONSTRAINING FIRST
+# ---------------------------------------------------------
+def order_lcv(board, row, col):
+    value_constraints = {}
+
+    for num in get_possible_values(board, row, col):
+        count = 0
+
+        # Check impact on row and column
+        for i in range(9):
+            if board[row][i] == 0 and not is_valid(board, row, i, num):
+                count += 1
+            if board[i][col] == 0 and not is_valid(board, i, col, num):
+                count += 1
+
+        # Check impact on 3x3 box
+        start_r = (row // 3) * 3
+        start_c = (col // 3) * 3
+        for r in range(start_r, start_r + 3):
+            for c in range(start_c, start_c + 3):
+                if board[r][c] == 0 and not is_valid(board, r, c, num):
+                    count += 1
+
+        value_constraints[num] = count
+
+    return sorted(value_constraints, key=value_constraints.get)
+
+
+# ---------------------------------------------------------
+# BACKTRACKING SOLVER WITH MRV + LCV
 # ---------------------------------------------------------
 def solve_sudoku(board):
-    """Solves the Sudoku puzzle using backtracking."""
-    
-    empty = find_empty_cell(board)
-    if not empty:
-        return True  # Puzzle solved
-    
-    row, col = empty
+    cell = select_mrv_cell(board)
+    if not cell:
+        return True  # Solved
 
-    for num in range(1, 10):
+    row, col = cell
+
+    for num in order_lcv(board, row, col):
         if is_valid(board, row, col, num):
             board[row][col] = num
 
             if solve_sudoku(board):
                 return True
 
-            board[row][col] = 0  # backtrack
+            board[row][col] = 0  # Backtrack
 
     return False
 
-
-def find_empty_cell(board):
-    """Return (row, col) of first empty cell (0), else None."""
-    for r in range(9):
-        for c in range(9):
-            if board[r][c] == 0:
-                return (r, c)
-    return None
 
 # ---------------------------------------------------------
 # CHECK MISTAKES IN BOARD
 # ---------------------------------------------------------
 def find_mistakes(board):
-    """
-    Returns a list of incorrect cell positions as (row, col).
-    A mistake means:
-        - A duplicate in row/column/box
-        - A number outside 1–9
-    """
     mistakes = []
 
-    # Check rows
+    # Rows
     for r in range(9):
         seen = {}
         for c in range(9):
             num = board[r][c]
             if num != 0:
                 if num in seen:
-                    mistakes.append((r, c))
-                    mistakes.append((r, seen[num]))
+                    mistakes.extend([(r, c), (r, seen[num])])
                 else:
                     seen[num] = c
 
-    # Check columns
+    # Columns
     for c in range(9):
         seen = {}
         for r in range(9):
             num = board[r][c]
             if num != 0:
                 if num in seen:
-                    mistakes.append((r, c))
-                    mistakes.append((seen[num], c))
+                    mistakes.extend([(r, c), (seen[num], c)])
                 else:
                     seen[num] = r
 
-    # Check 3×3 boxes
+    # Boxes
     for br in range(0, 9, 3):
         for bc in range(0, 9, 3):
             seen = {}
@@ -111,31 +149,28 @@ def find_mistakes(board):
                     num = board[r][c]
                     if num != 0:
                         if num in seen:
-                            mistakes.append((r, c))
-                            mistakes.append(seen[num])
+                            mistakes.extend([(r, c), seen[num]])
                         else:
                             seen[num] = (r, c)
 
-    # Remove duplicates
-    mistakes = list(set(mistakes))
-    return mistakes
+    return list(set(mistakes))
+
 
 # ---------------------------------------------------------
-# CREATE A FULLY SOLVED RANDOM BOARD
+# GENERATE FULL SOLUTION
 # ---------------------------------------------------------
 def generate_full_board():
-    """Generates a completely solved valid Sudoku board."""
-    
     board = [[0 for _ in range(9)] for _ in range(9)]
     numbers = list(range(1, 10))
 
     def fill():
-        empty = find_empty_cell(board)
-        if not empty:
+        cell = select_mrv_cell(board)
+        if not cell:
             return True
-        r, c = empty
 
+        r, c = cell
         random.shuffle(numbers)
+
         for num in numbers:
             if is_valid(board, r, c, num):
                 board[r][c] = num
@@ -149,15 +184,9 @@ def generate_full_board():
 
 
 # ---------------------------------------------------------
-# REMOVE NUMBERS TO CREATE PUZZLE OF GIVEN DIFFICULTY
+# CREATE PUZZLE BY REMOVING CELLS
 # ---------------------------------------------------------
 def generate_puzzle(difficulty="easy"):
-    """
-    Generates a Sudoku puzzle with holes based on difficulty:
-    Easy   → remove ~40 numbers
-    Medium → remove ~50 numbers
-    Hard   → remove ~55–60 numbers
-    """
     full = generate_full_board()
     puzzle = copy.deepcopy(full)
 
@@ -168,48 +197,24 @@ def generate_puzzle(difficulty="easy"):
     else:
         remove_count = 58
 
-    attempts = remove_count
-    while attempts > 0:
+    while remove_count > 0:
         r = random.randint(0, 8)
         c = random.randint(0, 8)
         if puzzle[r][c] != 0:
             puzzle[r][c] = 0
-            attempts -= 1
+            remove_count -= 1
 
     return puzzle
+
+
 # ---------------------------------------------------------
-# HELPER: COPY BOARD
+# HELPERS
 # ---------------------------------------------------------
 def copy_board(board):
     return [row[:] for row in board]
 
-
-# ---------------------------------------------------------
-# VALIDATE FULL BOARD COMPLETION
-# ---------------------------------------------------------
 def is_board_complete(board):
-    """Returns True if board has no zeros."""
-    for r in range(9):
-        for c in range(9):
-            if board[r][c] == 0:
-                return False
-    return True
-
-
-# ---------------------------------------------------------
-# PRETTY PRINT (for debugging)
-# ---------------------------------------------------------
-def print_board(board):
-    """Prints Sudoku board nicely in console."""
-    for r in range(9):
-        if r % 3 == 0 and r != 0:
-            print("-" * 21)
-        for c in range(9):
-            if c % 3 == 0 and c != 0:
-                print("| ", end="")
-            value = board[r][c]
-            print(str(value) + " ", end="")
-        print()
+    return all(board[r][c] != 0 for r in range(9) for c in range(9))
 
 
 # ---------------------------------------------------------
